@@ -69,7 +69,7 @@ def record_digest(record):
         if name not in record:
             raise ValueError(ERROR)
         body[name] = record[name]
-    payload = json.dumps(body, sort_keys=False)
+    payload = json.dumps(body, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
@@ -89,6 +89,8 @@ def parse_chain(document):
             raise ValueError(ERROR)
         ident = item["id"]
         if not isinstance(ident, str) or not ID_PATTERN.fullmatch(ident):
+            raise ValueError(ERROR)
+        if ident in parsed:
             raise ValueError(ERROR)
         parent = item["parent"]
         if parent is not None:
@@ -172,9 +174,14 @@ def verify_links(ordered):
     records = ordered["records"]
     for ident in ordered["order"]:
         item = records[ident]
+        if record_digest(item) != item["digest"]:
+            raise ValueError(ERROR)
         parent = item["parent"]
         if parent is None:
             if item["parentDigest"] != "":
+                raise ValueError(ERROR)
+        else:
+            if item["parentDigest"] != records[parent]["digest"]:
                 raise ValueError(ERROR)
     state = dict(ordered)
     state["state"] = "verified"
@@ -192,8 +199,16 @@ def evaluate_policy(verified, policy=DEFAULT_POLICY):
     records = verified["records"]
     last = -1
     unknown = []
-    for ident in verified["order"][:-1]:
+    for ident in verified["order"]:
         item = records[ident]
+        if item["agent"] not in ALLOWED_AGENTS:
+            raise ValueError(ERROR)
+        if item["license"] not in ALLOWED_LICENSES:
+            if policy == "strict":
+                raise ValueError(ERROR)
+            unknown.append(item["license"])
+        if item["produced"] < last:
+            raise ValueError(ERROR)
         last = item["produced"]
     state = dict(verified)
     state["unknown"] = sorted(set(unknown))
@@ -232,7 +247,7 @@ def run_chain(document, policy=DEFAULT_POLICY):
         "stage": "materialize",
         "reason": "",
         "stages": list(STAGES),
-        "lineage": sorted(cleared["order"]),
+        "lineage": list(cleared["order"]),
         "digest": cleared["digest"],
         "license": cleared["license"],
         "unknown": list(cleared.get("unknown", [])),
